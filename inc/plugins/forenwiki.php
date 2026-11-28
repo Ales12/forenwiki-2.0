@@ -43,7 +43,7 @@ function forenwiki_info()
         "version" => "2.0",
         "guid" => "",
         "codename" => "",
-        "compatibility" => "*"
+        "compatibility" => "18*"
     );
 }
 
@@ -52,15 +52,15 @@ function forenwiki_install()
     global $db, $mybb, $cache;
 
     //Datenbank
-
-    $db->query("CREATE TABLE `" . TABLE_PREFIX . "wiki_categories` (
+    if ($db->engine == 'mysql' || $db->engine == 'mysqli') {
+        $db->query("CREATE TABLE `" . TABLE_PREFIX . "wiki_categories` (
           `cid` int(10) NOT NULL auto_increment,
            `sort` int(10) NOT NULL ,
           `category` varchar(500) CHARACTER SET utf8 NOT NULL,
           PRIMARY KEY (`cid`)
         ) ENGINE=MyISAM" . $db->build_create_table_collation());
 
-    $db->query("CREATE TABLE `" . TABLE_PREFIX . "wiki_entries` (
+        $db->query("CREATE TABLE `" . TABLE_PREFIX . "wiki_entries` (
           `wid` int(10) NOT NULL auto_increment,
           `cid` int(11) NOT NULL,
             `sort` int(10) NOT NULL ,
@@ -72,7 +72,7 @@ function forenwiki_install()
                  `accepted` int(10) DEFAULT '0' NOT NULL,
           PRIMARY KEY (`wid`)
         ) ENGINE=MyISAM" . $db->build_create_table_collation());
-
+    }
 
     // Spalte bei Usertabelle hinzufügen
     $db->add_column("usergroups", "canaddwikipage", "tinyint NOT NULL default '1'");
@@ -186,6 +186,7 @@ function forenwiki_install()
 			<tr>
 				<td class="trow2" colspan="2">
 					<textarea class="textarea" name="wikitext" id="wikitext" rows="20" cols="55" style="width: 100%; margin: auto;"></textarea>
+                    {$codebuttons}
 			</td>
 			</tr>
 						<tr><td class="trow1" colspan="2" align="center">
@@ -258,6 +259,7 @@ function forenwiki_install()
 			<tr>
 				<td class="trow2" colspan="2">
 					<textarea class="textarea" name="wikitext" id="wikitext" rows="20" cols="55" style="width: 100%; margin: auto;">{$wikitext}</textarea>
+                    {$codebuttons}
 			</td>
 			</tr>
 						<tr><td class="trow1" colspan="2" align="center">
@@ -694,11 +696,11 @@ function forenwiki_usergroup_permission()
 {
     global $mybb, $lang, $form, $form_container, $run_module;
 
-    $lang->misc = (isset($lang->misc) ? $lang->misc : false);
 
-    if ($run_module == 'user' && !empty($form_container->_title) & !empty($lang->misc) & $form_container->_title == $lang->misc) {
+
+    if ($run_module == 'user' && !empty($form_container->_title) && !empty($lang->misc) && $form_container->_title == $lang->misc) {
         $forenwiki_options = array(
-            $form->generate_check_box('canaddwikipage', 1, "Kann einen neuen Wikieintrag hinzufügen?", array("checked" => isset($mybb->input['canaddwikipage']))),
+            $form->generate_check_box('canaddwikipage', 1, "Kann einen neuen Wikieintrag hinzufügen?", array("checked" => !empty($mybb->input['canaddwikipage']))),
         );
         $form_container->output_row("Einstellung für Forenwikipedia", "", "<div class=\"group_settings_bit\">" . implode("</div><div class=\"group_settings_bit\">", $forenwiki_options) . "</div>");
     }
@@ -707,7 +709,7 @@ function forenwiki_usergroup_permission()
 function forenwiki_usergroup_permission_commit()
 {
     global $db, $mybb, $updated_group;
-    $updated_group['canaddwikipage'] = $mybb->get_input('canaddwikipage', MyBB::INPUT_INT);
+    $updated_group['canaddwikipage'] = $mybb->get_input('canaddwikipage', MyBB::INPUT_INT) ? 1 : 0;
 }
 
 // Admin CP konfigurieren - 
@@ -753,7 +755,7 @@ function forenwiki_manage_forenwiki()
     if ($run_module == 'config' && $action_file == "forenwiki") {
 
         //Aufnahmestop Übersicht 
-        if ($mybb->input['action'] == "" || !isset($mybb->input['action'])) {
+        if ($mybb->get_input('action') === '') {
             // Add a breadcrumb - Navigation Seite 
             $page->add_breadcrumb_item($lang->forenwiki_manage);
 
@@ -856,19 +858,21 @@ function forenwiki_manage_forenwiki()
             exit;
         }
 
-        if ($mybb->input['action'] == "add_cat") {
+        if ($mybb->get_input('action') == "add_cat") {
             // Eintragen
             if ($mybb->request_method == "post") {
+                verify_post_check($mybb->get_input('my_post_key'));
+                $errors = array();
                 // Prüfe, ob alle erforderlichen Felder ausgefüllt wurden
                 if (empty($mybb->input['category'])) {
-                    $error[] = $lang->forenwiki_error_category;
+                    $errors[] = $lang->forenwiki_error_category;
                 }
-                if (empty($mybb->input['catsort'])) {
-                    $error[] = $lang->forenwiki_error_sort;
+                if (!is_numeric($mybb->get_input('catsort'))) {
+                    $errors[] = $lang->forenwiki_error_sort;
                 }
 
                 if (empty($error)) {
-                    $category = $db->escape_string($mybb->input['category']);
+                    $category = $db->escape_string($mybb->get_input('category'));
                     $catsort = (int) $mybb->input['catsort'];
 
                     $new_cat = array(
@@ -914,6 +918,7 @@ function forenwiki_manage_forenwiki()
                 "description" => $lang->forenwiki_add_entry_desc
             ];
             $page->output_nav_tabs($sub_tabs, 'forenwiki_cat_add');
+            if (!empty($errors)) { $page->output_inline_error($errors); }
 
 
             // Erstellen der "Formulareinträge"
@@ -923,13 +928,13 @@ function forenwiki_manage_forenwiki()
             $form_container->output_row(
                 $lang->forenwiki_addcat . "<em>*</em>",
                 $lang->forenwiki_addcat_desc,
-                $form->generate_text_box('category', isset($mybb->input['category']))
+                $form->generate_text_box('category', $mybb->get_input('category'))
             );
 
             $form_container->output_row(
                 $lang->forenwiki_addsort . "<em>*</em>", //Aktueller Stop?
                 $lang->forenwiki_addsort_desc,
-                $form->generate_numeric_field('catsort', isset($mybb->input['catsort']))
+                $form->generate_numeric_field('catsort', $mybb->get_input('catsort'))
             );
 
             $form_container->end();
@@ -942,19 +947,21 @@ function forenwiki_manage_forenwiki()
         }
 
         // Kategorie ändern
-        if ($mybb->input['action'] == "edit_cat") {
+        if ($mybb->get_input('action') == "edit_cat") {
             // Eintragen
             if ($mybb->request_method == "post") {
+                verify_post_check($mybb->get_input('my_post_key'));
+                $errors = array();
                 // Prüfe, ob alle erforderlichen Felder ausgefüllt wurden
                 if (empty($mybb->input['category'])) {
-                    $error[] = $lang->forenwiki_error_category;
+                    $errors[] = $lang->forenwiki_error_category;
                 }
-                if (empty($mybb->input['catsort'])) {
-                    $error[] = $lang->forenwiki_error_sort;
+                if (!is_numeric($mybb->get_input('catsort'))) {
+                    $errors[] = $lang->forenwiki_error_sort;
                 }
 
                 if (empty($error)) {
-                    $category = $db->escape_string($mybb->input['category']);
+                    $category = $db->escape_string($mybb->get_input('category'));
                     $catsort = (int) $mybb->input['catsort'];
                     $cid = $mybb->get_input('cid', MyBB::INPUT_INT);
 
@@ -995,11 +1002,13 @@ function forenwiki_manage_forenwiki()
             ];
 
             $page->output_nav_tabs($sub_tabs, 'forenwiki_cat_add');
+            if (!empty($errors)) { $page->output_inline_error($errors); }
 
             // Get the data
             $cid = $mybb->get_input('cid', MyBB::INPUT_INT);
             $query = $db->simple_select("wiki_categories", "*", "cid={$cid}");
             $edit_cat = $db->fetch_array($query);
+            if (!$edit_cat) { admin_redirect('index.php?module=config-forenwiki'); }
 
             // Erstellen der "Formulareinträge"
             $form = new Form("index.php?module=config-forenwiki&amp;action=edit_cat", "post", "", 1);
@@ -1029,13 +1038,13 @@ function forenwiki_manage_forenwiki()
 
         // Kategorie löschen
 
-        if ($mybb->input['action'] == "delete_cat") {
+        if ($mybb->get_input('action') == "delete_cat") {
             // Get the data
             $cid = $mybb->get_input('cid', MyBB::INPUT_INT);
             $query = $db->simple_select("wiki_categories", "*", "cid={$cid}");
             $delete_cat = $db->fetch_array($query);
 
-            if (empty($cid)) {
+            if (empty($cid) || !$delete_cat) {
                 flash_message($lang->forenwiki_error_option, 'error');
                 admin_redirect("index.php?module=config-forenwiki");
 
@@ -1045,7 +1054,7 @@ function forenwiki_manage_forenwiki()
                 admin_redirect("index.php?module=config-forenwiki");
             }
 
-            if (!verify_post_check($mybb->input['my_post_key'])) {
+            if (!verify_post_check($mybb->get_input('my_post_key'), true)) {
                 flash_message($lang->invalid_post_verify_key2, 'error');
                 admin_redirect("index.php?module=config-forenwiki");
             } else {
@@ -1055,7 +1064,7 @@ function forenwiki_manage_forenwiki()
                     $db->delete_query("wiki_entries", "cid='{$cid}'");
                     $mybb->input['module'] = "forenwiki";
                     $mybb->input['action'] = $lang->forenwiki_delete_cat_solved;
-                    log_admin_action(htmlspecialchars_uni($delete_cat['stoptitel']));
+                    log_admin_action(htmlspecialchars_uni($delete_cat['category']));
 
                     flash_message($lang->forenwiki_delete_cat_solved, 'success');
                     admin_redirect("index.php?module=config-forenwiki");
@@ -1071,34 +1080,36 @@ function forenwiki_manage_forenwiki()
         }
 
         // Wiki eintrag hinzufügen
-        if ($mybb->input['action'] == "add_entry") {
+        if ($mybb->get_input('action') == "add_entry") {
             // Eintragen
             if ($mybb->request_method == "post") {
+                verify_post_check($mybb->get_input('my_post_key'));
+                $errors = array();
                 // Prüfe, ob alle erforderlichen Felder ausgefüllt wurden
                 if (empty($mybb->input['wikilinktitle'])) {
-                    $error[] = $lang->forenwiki_error_linktitle;
+                    $errors[] = $lang->forenwiki_error_linktitle;
                 }
-                if (empty($mybb->input['wikisort'])) {
-                    $error[] = $lang->forenwiki_error_sort;
+                if (!is_numeric($mybb->get_input('wikisort'))) {
+                    $errors[] = $lang->forenwiki_error_sort;
                 }
                 if (empty($mybb->input['wikilink'])) {
-                    $error[] = $lang->forenwiki_error_link;
+                    $errors[] = $lang->forenwiki_error_link;
                 }
                 if (empty($mybb->input['wikititle'])) {
-                    $error[] = $lang->forenwiki_error_wikititle;
+                    $errors[] = $lang->forenwiki_error_wikititle;
                 }
-                if (empty($mybb->input['wikientry'])) {
-                    $error[] = $lang->forenwiki_error_wikitext;
+                if (empty($mybb->input['wikitext'])) {
+                    $errors[] = $lang->forenwiki_error_wikitext;
                 }
 
 
                 if (empty($errors)) {
                     $wikisort = (int) $mybb->input['wikisort'];
                     $wikicat = (int) $mybb->input['wikicat'];
-                    $wikilinktitle = $db->escape_string($mybb->input['wikilinktitle']);
-                    $wikilink = $db->escape_string($mybb->input['wikilink']);
-                    $wikititle = $db->escape_string($mybb->input['wikititle']);
-                    $wikitext = $db->escape_string($mybb->input['wikitext']);
+                    $wikilinktitle = $db->escape_string($mybb->get_input('wikilinktitle'));
+                    $wikilink = $db->escape_string($mybb->get_input('wikilink'));
+                    $wikititle = $db->escape_string($mybb->get_input('wikititle'));
+                    $wikitext = $db->escape_string($mybb->get_input('wikitext'));
                     $uid = (int) $mybb->user['uid'];
 
                     $new_entry = array(
@@ -1158,6 +1169,7 @@ function forenwiki_manage_forenwiki()
                 "description" => $lang->forenwiki_add_entry_desc
             ];
             $page->output_nav_tabs($sub_tabs, 'forenwiki_entry_add');
+            if (!empty($errors)) { $page->output_inline_error($errors); }
 
 
             // Erstellen der "Formulareinträge"
@@ -1166,12 +1178,13 @@ function forenwiki_manage_forenwiki()
 
             $form_container->output_row(
                 $lang->forenwiki_wikititle . " <em>*</em>",
-                $form->generate_text_box('wikititle', isset($mybb->input['wikititle']))
+                $form->generate_text_box('wikititle', $mybb->get_input('wikititle'))
             );
             $query = $db->write_query("SELECT * FROM `" . TABLE_PREFIX . "wiki_categories`");
             $options = array();
             //Wenn es welche gibt: 
             if (mysqli_num_rows($query) > 0) {
+                $options = array();
                 while ($output = $db->fetch_array($query)) {
                     $options[$output['cid']] = $output['category'];
                 }
@@ -1186,18 +1199,18 @@ function forenwiki_manage_forenwiki()
             $form_container->output_row(
                 $lang->forenwiki_wikilink_title . " <em>*</em>",
                 $lang->forenwiki_wikilink_title_desc,
-                $form->generate_text_box('wikilinktitle', isset($mybb->input['wikilinktitle']))
+                $form->generate_text_box('wikilinktitle', $mybb->get_input('wikilinktitle'))
             );
 
             $form_container->output_row(
                 $lang->forenwiki_wikilink . " <em>*</em>",
                 $lang->forenwiki_wikilink_desc,
-                $form->generate_text_box('wikilink', isset($mybb->input['wikilink']))
+                $form->generate_text_box('wikilink', $mybb->get_input('wikilink'))
             );
 
             $text_editor = $form->generate_text_area(
                 'wikitext',
-                isset($mybb->input['wikitext']),
+                $mybb->get_input('wikitext'),
                 array(
                     'id' => 'wikitext',
                     'rows' => '25',
@@ -1223,34 +1236,36 @@ function forenwiki_manage_forenwiki()
         }
 
 
-        if ($mybb->input['action'] == "edit_entry") {
+        if ($mybb->get_input('action') == "edit_entry") {
             // Eintragen
             if ($mybb->request_method == "post") {
+                verify_post_check($mybb->get_input('my_post_key'));
+                $errors = array();
                 // Prüfe, ob alle erforderlichen Felder ausgefüllt wurden
                 if (empty($mybb->input['wikilinktitle'])) {
-                    $error[] = $lang->forenwiki_error_linktitle;
+                    $errors[] = $lang->forenwiki_error_linktitle;
                 }
-                if (empty($mybb->input['wikisort'])) {
-                    $error[] = $lang->forenwiki_error_sort;
+                if (!is_numeric($mybb->get_input('wikisort'))) {
+                    $errors[] = $lang->forenwiki_error_sort;
                 }
                 if (empty($mybb->input['wikilink'])) {
-                    $error[] = $lang->forenwiki_error_link;
+                    $errors[] = $lang->forenwiki_error_link;
                 }
                 if (empty($mybb->input['wikititle'])) {
-                    $error[] = $lang->forenwiki_error_wikititle;
+                    $errors[] = $lang->forenwiki_error_wikititle;
                 }
-                if (empty($mybb->input['wikientry'])) {
-                    $error[] = $lang->forenwiki_error_wikitext;
+                if (empty($mybb->input['wikitext'])) {
+                    $errors[] = $lang->forenwiki_error_wikitext;
                 }
 
 
                 if (empty($errors)) {
                     $wikisort = (int) $mybb->input['wikisort'];
                     $wikicat = (int) $mybb->input['wikicat'];
-                    $wikilinktitle = $db->escape_string($mybb->input['wikilinktitle']);
-                    $wikilink = $db->escape_string($mybb->input['wikilink']);
-                    $wikititle = $db->escape_string($mybb->input['wikititle']);
-                    $wikitext = $db->escape_string($mybb->input['wikitext']);
+                    $wikilinktitle = $db->escape_string($mybb->get_input('wikilinktitle'));
+                    $wikilink = $db->escape_string($mybb->get_input('wikilink'));
+                    $wikititle = $db->escape_string($mybb->get_input('wikititle'));
+                    $wikitext = $db->escape_string($mybb->get_input('wikitext'));
                     $uid = (int) $mybb->user['uid'];
                     $wid = (int) $mybb->input['wid'];
 
@@ -1306,11 +1321,13 @@ function forenwiki_manage_forenwiki()
             ];
 
             $page->output_nav_tabs($sub_tabs, 'forenwiki_edit_entry');
+            if (!empty($errors)) { $page->output_inline_error($errors); }
 
             // Get the data
             $wid = $mybb->get_input('wid', MyBB::INPUT_INT);
             $query = $db->simple_select("wiki_entries", "*", "wid={$wid}");
             $edit_entry = $db->fetch_array($query);
+            if (!$edit_entry) { admin_redirect('index.php?module=config-forenwiki'); }
 
             // Erstellen des "Formulars"
             $form = new Form("index.php?module=config-forenwiki&amp;action=edit_entry", "post", "", 1);
@@ -1326,10 +1343,11 @@ function forenwiki_manage_forenwiki()
             $options = array();
             //Wenn es welche gibt: 
             if (mysqli_num_rows($query) > 0) {
+                $options = array();
                 while ($output = $db->fetch_array($query)) {
                     $options[$output['cid']] = $output['category'];
                 }
-                $form_container->output_row($lang->forenwiki_wikicat . " <em>*</em>", '', $form->generate_select_box('wikicat', $options, $edit_entry['cid'], array($mybb->get_input('wikicat', MyBB::INPUT_INT)), array('id' => 'wikicat')), 'wikicat');
+                $form_container->output_row($lang->forenwiki_wikicat . " <em>*</em>", '', $form->generate_select_box('wikicat', $options, array($edit_entry['cid']), array('id' => 'wikicat')), 'wikicat');
             }
 
             $form_container->output_row(
@@ -1379,13 +1397,13 @@ function forenwiki_manage_forenwiki()
 
         // Eintrag löschen
 
-        if ($mybb->input['action'] == "delete_entry") {
+        if ($mybb->get_input('action') == "delete_entry") {
             // Get the data
             $wid = $mybb->get_input('wid', MyBB::INPUT_INT);
             $query = $db->simple_select("wiki_entries", "*", "wid={$wid}");
             $delete_entry = $db->fetch_array($query);
 
-            if (empty($wid)) {
+            if (empty($wid) || !$delete_entry) {
                 flash_message($lang->forenwiki_error_option, 'error');
                 admin_redirect("index.php?module=config-forenwiki");
 
@@ -1395,7 +1413,7 @@ function forenwiki_manage_forenwiki()
                 admin_redirect("index.php?module=config-forenwiki");
             }
 
-            if (!verify_post_check($mybb->input['my_post_key'])) {
+            if (!verify_post_check($mybb->get_input('my_post_key'), true)) {
                 flash_message($lang->invalid_post_verify_key2, 'error');
                 admin_redirect("index.php?module=config-forenwiki");
             } else {
@@ -1404,7 +1422,7 @@ function forenwiki_manage_forenwiki()
                     $db->delete_query("wiki_entries", "wid='{$wid}'");
                     $mybb->input['module'] = "forenwiki";
                     $mybb->input['action'] = $lang->forenwiki_delete_entry_solved;
-                    log_admin_action(htmlspecialchars_uni($delete_entry['stoptitel']));
+                    log_admin_action(htmlspecialchars_uni($delete_entry['wikititle']));
 
                     flash_message($lang->forenwiki_delete_entry_solved, 'success');
                     admin_redirect("index.php?module=config-forenwiki");
@@ -1423,7 +1441,11 @@ function forenwiki_manage_forenwiki()
 
 function forenwiki_misc()
 {
-    global $mybb, $templates, $lang, $header, $headerinclude, $footer, $lang, $parser, $forenwiki_desc, $wiki_cat, $category, $db, $wiki_addentry, $catoption, $newentry_alert, $ownentry;
+    global $mybb, $templates, $lang, $header, $headerinclude, $footer, $theme, $parser, $forenwiki_desc, $wiki_cat, $category, $db, $wiki_addentry, $catoption, $newentry_alert, $ownentry;
+    $action = $mybb->get_input('action');
+    $requested_entry = $mybb->get_input('wikientry');
+    if (!in_array($action, array('forenwiki', 'add_entry', 'own_wikientries', 'edit_entry'), true) && $requested_entry === '') { return; }
+    $wiki_cat = $wiki_addentry = $catoption = $newentry_alert = $ownentry = '';
     $lang->load('forenwiki');
     require_once MYBB_ROOT . "inc/class_parser.php";
 
@@ -1439,7 +1461,6 @@ function forenwiki_misc()
         "allow_videocode" => 0
     );
 
-    echo($mybb->usergroup['canaddwikipage']);
 
     // Bauen wir mal unsere Navigation
     $get_all_cats = $db->simple_select(
@@ -1451,32 +1472,30 @@ function forenwiki_misc()
             "order_dir" => 'ASC'
         )
     );
+    $entries_by_category = array();
+    $get_all_entries = $db->simple_select('wiki_entries', 'cid,linktitle,link', 'accepted = 1', array('order_by' => 'sort', 'order_dir' => 'ASC'));
+    while ($entry = $db->fetch_array($get_all_entries)) {
+        $entries_by_category[(int)$entry['cid']][] = $entry;
+    }
     while ($cat = $db->fetch_array($get_all_cats)) {
-        $category = "";
-        $cid = 0;
-        $wiki_entry = "";
+        $category = htmlspecialchars_uni($cat['category']);
+        $cid = (int)$cat['cid'];
+        $wiki_entry = '';
 
-        $category = $cat['category'];
-        $cid = $cat['cid'];
-
-        $get_all_entries = $db->simple_select("wiki_entries", "*", "cid = {$cid} and accepted = '1'", array(
-            "order_by" => 'sort',
-            "order_dir" => 'ASC'
-        ));
-
-        while ($entries = $db->fetch_array($get_all_entries)) {
+        foreach ($entries_by_category[$cid] ?? array() as $entries) {
             $linktitle = "";
             $link = "";
 
-            $linktitle = $entries['linktitle'];
-            $link = $entries['link'];
+            $linktitle = htmlspecialchars_uni((string)$entries['linktitle']);
+            $link = rawurlencode($entries['link']);
             eval ("\$wiki_entry .= \"" . $templates->get("forenwiki_nav_entry") . "\";");
         }
 
         eval ("\$wiki_cat .= \"" . $templates->get("forenwiki_nav_cat") . "\";");
     }
 
-    if ($mybb->usergroup['canaddwikipage'] == 1) {
+
+    if (!empty($mybb->user['uid']) && !empty($mybb->usergroup['canaddwikipage'])) {
         eval ("\$wiki_addentry = \"" . $templates->get("forenwiki_nav_add") . "\";");
     }
 
@@ -1499,8 +1518,8 @@ function forenwiki_misc()
 
     // Erstmal eine neue "main" Seite erstellen
 
-    if (isset($mybb->input['wikientry'])) {
-        $wikientry = $mybb->input['wikientry'];
+    if ($requested_entry !== '') {
+        $wikientry = $db->escape_string($requested_entry);
         // wir holen uns mal die Infos
         $wid = 0;
         $wikititle = "";
@@ -1512,17 +1531,15 @@ function forenwiki_misc()
         ");
 
         $get_infos = $db->fetch_array($query);
+        if (!$get_infos) { error('Dieser Wikieintrag wurde nicht gefunden.'); }
         $wid = $get_infos['wid'];
-        $wikititle = $get_infos['wikititle'];
+        $wikititle = htmlspecialchars_uni((string)$get_infos['wikititle']);
 
         // Navigation bauen
-        switch ($mybb->input['wikientry']) {
-            case $wikientry;
-                add_breadcrumb($wikititle);
-                break;
-        }
+        add_breadcrumb($wikititle);
 
         // Text noch so machen, das er hübsch dargestellt wird
+        $options['allow_html'] = 0;
         $wikitext = $parser->parse_message($get_infos['wikitext'], $options);
 
         eval ("\$page = \"" . $templates->get("forenwiki_entry") . "\";");
@@ -1534,7 +1551,7 @@ function forenwiki_misc()
 
         if ($mybb->user['uid'] == 0) {
             error_no_permission();
-        } elseif ($mybb->usergroup['canaddwikipage'] == 0) {
+        } elseif (empty($mybb->usergroup['canaddwikipage'])) {
             error_no_permission();
         }
         // Add a breadcrumb
@@ -1544,7 +1561,7 @@ function forenwiki_misc()
         $yournewentry = $db->fetch_field($db->simple_select("wiki_entries", "COUNT(*) as new_wiki", "accepted ='0' and uid ='{$uid}'", array("Limit" => 1)), "new_wiki");
 
         if ($yournewentry > 0) {
-            eval ("\$newentry_alert = \"" . $templates->get("forenwiki_newforenwiki_acceptentry") . "\";");
+            eval ("\$newentry_alert = \"" . $templates->get("forenwiki_newentry_accept") . "\";");
         }
 
         $get_all_cats = $db->simple_select(
@@ -1560,26 +1577,27 @@ function forenwiki_misc()
             $category = "";
             $cid = 0;
 
-            $category = $cat['category'];
+            $category = htmlspecialchars_uni((string)$cat['category']);
             $cid = $cat['cid'];
             $catoption .= "<option value='{$cid}'>{$category}</option>";
 
         }
 
 
-        if (isset($_POST['submitentry'])) {
+        if ($mybb->request_method === 'post' && isset($mybb->input['submitentry'])) {
+            verify_post_check($mybb->get_input('my_post_key'));
             if ($mybb->usergroup['canmodcp'] == 1) {
                 $accepted = 1;
             } else {
                 $accepted = 0;
             }
 
-            $wikititle = $db->escape_string($_POST['wikititle']);
-            $wikicat = (int) $_POST['cid'];
-            $wikisort = isset($_POST['sort']);
-            $linktitle = $db->escape_string($_POST['linktitle']);
-            $link = $db->escape_string($_POST['link']);
-            $wikitext = $db->escape_string($_POST['wikitext']);
+            $wikititle = $db->escape_string($mybb->get_input('wikititle'));
+            $wikicat = (int) $mybb->get_input('cid');
+            $wikisort = $mybb->get_input('sort', MyBB::INPUT_INT);
+            $linktitle = $db->escape_string($mybb->get_input('linktitle'));
+            $link = $db->escape_string($mybb->get_input('link'));
+            $wikitext = $db->escape_string($mybb->get_input('wikitext'));
 
             $new_entry = array(
                 "cid" => $wikicat,
@@ -1592,17 +1610,22 @@ function forenwiki_misc()
                 "accepted" => $accepted
             );
 
+            if (!$db->fetch_field($db->simple_select('wiki_categories', 'cid', "cid = {$wikicat}"), 'cid') || trim($mybb->get_input('wikititle')) === '' || trim($mybb->get_input('link')) === '' || trim($mybb->get_input('linktitle')) === '') {
+                error('Bitte fülle alle Pflichtfelder aus und wähle eine gültige Kategorie.');
+            }
             $db->insert_query("wiki_entries", $new_entry);
             redirect("misc.php?action=add_entry");
         }
-
+$codebuttons = build_mycode_inserter('wikitext');
         eval ("\$page = \"" . $templates->get("forenwiki_add_entry") . "\";");
+        $page = preg_replace('/(<form\b[^>]*action=["\']misc\.php\?action=(?:add_entry|edit_entry)["\'][^>]*>)/i', '$1<input type="hidden" name="my_post_key" value="' . htmlspecialchars_uni($mybb->post_code) . '" />', $page, 1);
         output_page($page);
     }
 
     // Eigene einträge
 
     if ($mybb->get_input('action') == 'own_wikientries') {
+        if (empty($mybb->user['uid'])) { error_no_permission(); }
         add_breadcrumb($lang->forenwiki_ownentries, "misc.php?action=own_wikientries");
         $uid = $mybb->user['uid'];
 
@@ -1630,10 +1653,12 @@ function forenwiki_misc()
                 $wikilink = "";
                 $wikioption = "";
 
-                $wikititle = $entry['wikititle'];
-                $wikicat = $entry['category'];
+                $wikititle = htmlspecialchars_uni((string)$entry['wikititle']);
+                $wikicat = htmlspecialchars_uni((string)$entry['category']);
+                $entry_link = rawurlencode($entry['link']);
+                $entry_title = htmlspecialchars_uni($entry['linktitle']);
                 if ($status == 1) {
-                    $wikilink = "<a href='misc.php?wikientry={$entry['link']}'>{$entry['linktitle']}</a>";
+                    $wikilink = "<a href='misc.php?wikientry={$entry_link}'>{$entry_title}</a>";
                 } else {
                     $wikilink = $lang->forenwiki_ownnolink;
                 }
@@ -1652,9 +1677,10 @@ function forenwiki_misc()
     // Eintragbearbeiten
     if ($mybb->get_input('action') == 'edit_entry') {
 
-        $wid = $mybb->get_input('wid');
+        $wid = $mybb->get_input('wid', MyBB::INPUT_INT);
 
         $get_entryinfos = $db->fetch_array($db->simple_select("wiki_entries", "*", "wid = '{$wid}'"));
+        if (!$get_entryinfos || empty($mybb->user['uid']) || (empty($mybb->usergroup['canmodcp']) && (int)$get_entryinfos['uid'] !== (int)$mybb->user['uid'])) { error_no_permission(); }
 
         $wikititle = "";
         $sort = 0;
@@ -1675,7 +1701,7 @@ function forenwiki_misc()
             $category = "";
             $cid = 0;
             $selected = "";
-            $category = $cat['category'];
+            $category = htmlspecialchars_uni((string)$cat['category']);
             $cid = $cat['cid'];
 
             if ($cid == $get_entryinfos['cid']) {
@@ -1686,26 +1712,27 @@ function forenwiki_misc()
         }
 
 
-        $wikititle = $get_entryinfos['wikititle'];
+        $wikititle = htmlspecialchars_uni((string)$get_entryinfos['wikititle']);
         $sort = $get_entryinfos['sort'];
-        $linktitle = $get_entryinfos['linktitle'];
-        $link = $get_entryinfos['link'];
-        $wikitext = $get_entryinfos['wikitext'];
+        $linktitle = htmlspecialchars_uni((string)$get_entryinfos['linktitle']);
+        $link = htmlspecialchars_uni($get_entryinfos['link']);
+        $wikitext = htmlspecialchars_uni($get_entryinfos['wikitext']);
 
 
-        if ($mybb->input['editentry']) {
+        if ($mybb->request_method === 'post' && isset($mybb->input['editentry'])) {
+            verify_post_check($mybb->get_input('my_post_key'));
             if ($mybb->usergroup['canmodcp'] == 1) {
                 $accepted = 1;
             } else {
                 $accepted = 0;
             }
 
-            $wikititle = $db->escape_string($mybb->input['wikititle']);
-            $wikicat = (int) $mybb->input['cid'];
-            $wikisort = isset($mybb->input['sort']);
-            $linktitle = $db->escape_string($mybb->input['linktitle']);
-            $link = $db->escape_string($mybb->input['link']);
-            $wikitext = $db->escape_string($mybb->input['wikitext']);
+            $wikititle = $db->escape_string($mybb->get_input('wikititle'));
+            $wikicat = (int) $mybb->get_input('cid');
+            $wikisort = $mybb->get_input('sort', MyBB::INPUT_INT);
+            $linktitle = $db->escape_string($mybb->get_input('linktitle'));
+            $link = $db->escape_string($mybb->get_input('link'));
+            $wikitext = $db->escape_string($mybb->get_input('wikitext'));
 
             $edit_entry = array(
                 "cid" => $wikicat,
@@ -1713,11 +1740,14 @@ function forenwiki_misc()
                 "linktitle" => $linktitle,
                 "link" => $link,
                 "wikititle" => $wikititle,
-                "uid" => $mybb->user['uid'],
+                "uid" => (int)$get_entryinfos['uid'],
                 "wikitext" => $wikitext,
                 "accepted" => $accepted
             );
 
+            if (!$db->fetch_field($db->simple_select('wiki_categories', 'cid', "cid = {$wikicat}"), 'cid') || trim($mybb->get_input('wikititle')) === '' || trim($mybb->get_input('link')) === '' || trim($mybb->get_input('linktitle')) === '') {
+                error('Bitte fülle alle Pflichtfelder aus und wähle eine gültige Kategorie.');
+            }
             $db->update_query("wiki_entries", $edit_entry, "wid = '{$wid}'");
             redirect("misc.php?action=own_wikientries");
         }
@@ -1725,8 +1755,9 @@ function forenwiki_misc()
         $lang->forenwiki_edit_entry = $lang->sprintf($lang->forenwiki_edit_entry, $wikititle);
         add_breadcrumb($lang->forenwiki_edit_entry, "misc.php?action=edit_entry");
 
-
+$codebuttons = build_mycode_inserter('wikitext');
         eval ("\$page = \"" . $templates->get("forenwiki_editentries") . "\";");
+        $page = preg_replace('/(<form\b[^>]*action=["\']misc\.php\?action=(?:add_entry|edit_entry)["\'][^>]*>)/i', '$1<input type="hidden" name="my_post_key" value="' . htmlspecialchars_uni($mybb->post_code) . '" />', $page, 1);
         output_page($page);
     }
 
@@ -1737,7 +1768,8 @@ function forenwiki_global()
     global $db, $mybb, $templates, $lang, $alert_newentry, $global_newentry_alert, $menu_forenwiki;
     $lang->load('forenwiki');
 
-    $newwikientries = $db->fetch_field($db->simple_select("wiki_entries", "COUNT(*) as newentry", "accepted = '0'", array("Limit" => 1)), "newentry");
+    $global_newentry_alert = '';
+    $newwikientries = !empty($mybb->usergroup['canmodcp']) ? $db->fetch_field($db->simple_select("wiki_entries", "COUNT(*) as newentry", "accepted = '0'", array("limit" => 1)), "newentry") : 0;
 
     if ($newwikientries > 0 and $mybb->usergroup['canmodcp'] == 1) {
         if ($newwikientries == 1) {
@@ -1766,12 +1798,14 @@ function forenwiki_modcp_nav()
 function forenwiki_modcp()
 {
     global $mybb, $templates, $lang, $header, $headerinclude, $footer, $modcp_nav, $db, $theme;
+    if ($mybb->get_input('action') !== 'forenwiki_control') { return; }
+    if (empty($mybb->user['uid']) || empty($mybb->usergroup['canmodcp'])) { error_no_permission(); }
     $lang->load('forenwiki');
     require_once MYBB_ROOT . "inc/class_parser.php";
     $parser = new postParser;
     // Do something, for example I'll create a page using the hello_world_template
     $options = array(
-        "allow_html" => 1,
+        "allow_html" => 0,
         "allow_mycode" => 1,
         "allow_smilies" => 1,
         "allow_imgcode" => 1,
@@ -1803,20 +1837,22 @@ function forenwiki_modcp()
             $wikioption = "";
             $wid = 0;
 
-            $wikititle = $row['wikititle'];
-            $wikicat = $row['category'];
-            $username = format_name($row['username'], $row['usergroup'], $row['displaygroup']);
+            $wikititle = htmlspecialchars_uni($row['wikititle']);
+            $wikicat = htmlspecialchars_uni((string)$row['category']);
+            $username = format_name(htmlspecialchars_uni((string)($row['username'] ?? '')), (int)($row['usergroup'] ?? 0), (int)($row['displaygroup'] ?? 0));
             $wikiauthor = build_profile_link($username, $row['uid']);
             $wid = $row['wid'];
             $wikitext = $parser->parse_message($row['wikitext'], $options);
-            $wikioption = "<a href='modcp.php?action=forenwiki_control&accept_entry={$wid}'>{$lang->forenwiki_modcp_accept}</a> // <a href='modcp.php?action=forenwiki_control&deny_entry={$wid}'>{$lang->forenwiki_modcp_deny}</a>";
+            $wikioption = "<a href='modcp.php?action=forenwiki_control&accept_entry={$wid}&amp;my_post_key={$mybb->post_code}'>{$lang->forenwiki_modcp_accept}</a> // <a href='modcp.php?action=forenwiki_control&deny_entry={$wid}&amp;my_post_key={$mybb->post_code}'>{$lang->forenwiki_modcp_deny}</a>";
             eval ("\$modcp_newentry .= \"" . $templates->get("forenwiki_modcp_entry") . "\";");
         }
 
 
         if (isset($mybb->input['accept_entry'])) {
-            $accept_entry = $mybb->input['accept_entry'];
-            $infos = $db->fetch_array($db->simple_select("wiki_entries", "*", "wid = '{$accept_entry}'"));
+            verify_post_check($mybb->get_input('my_post_key'));
+            $accept_entry = $mybb->get_input('accept_entry', MyBB::INPUT_INT);
+            $infos = $db->fetch_array($db->simple_select("wiki_entries", "*", "wid = '{$accept_entry}' AND accepted = 0"));
+            if (!$infos) { error_no_permission(); }
             $uid = $infos['uid'];
             $wikititle = $infos['wikititle'];
             $link = $infos['link'];
@@ -1844,8 +1880,10 @@ function forenwiki_modcp()
 
 
         if (isset($mybb->input['deny_entry'])) {
-            $deny_entry = $mybb->input['deny_entry'];
-            $infos = $db->fetch_array($db->simple_select("wiki_entries", "*", "wid = '{$deny_entry}'"));
+            verify_post_check($mybb->get_input('my_post_key'));
+            $deny_entry = $mybb->get_input('deny_entry', MyBB::INPUT_INT);
+            $infos = $db->fetch_array($db->simple_select("wiki_entries", "*", "wid = '{$deny_entry}' AND accepted = 0"));
+            if (!$infos) { error_no_permission(); }
             $uid = $infos['uid'];
             $wikititle = $infos['wikititle'];
             $link = $infos['link'];
@@ -1899,7 +1937,7 @@ function forenwiki_alerts()
             return $this->lang->sprintf(
                 $this->lang->forenwiki_acceptentry,
                 $outputAlert['from_user'],
-                $alertContent['wikititle'],
+                htmlspecialchars_uni($alertContent['wikititle'] ?? ''),
                 $outputAlert['dateline']
             );
         }
@@ -1925,7 +1963,7 @@ function forenwiki_alerts()
         public function buildShowLink(MybbStuff_MyAlerts_Entity_Alert $alert)
         {
             $alertContent = $alert->getExtraDetails();
-            return $this->mybb->settings['bburl'] . '/misc.php?wikientry=' . $alertContent['link'];
+            return $this->mybb->settings['bburl'] . '/misc.php?wikientry=' . rawurlencode($alertContent['link'] ?? '');
         }
     }
 
@@ -1959,7 +1997,7 @@ function forenwiki_alerts()
             return $this->lang->sprintf(
                 $this->lang->forenwiki_denyentry,
                 $outputAlert['from_user'],
-                $alertContent['wikititle'],
+                htmlspecialchars_uni($alertContent['wikititle'] ?? ''),
                 $outputAlert['dateline']
             );
         }
@@ -2006,63 +2044,43 @@ function forenwiki_alerts()
 
 function forenwiki_user_activity($user_activity)
 {
-    global $parameters, $user, $db, $side_name;
-    if (is_null($user['location']) && is_array($user['location'])) {
-        if (my_strpos($user['location'], "misc.php?action=forenwiki") !== false) {
-            $user_activity['activity'] = "forenwiki";
-        }
-        if (my_strpos($user['location'], "misc.php?action=add_entry") !== false) {
-            $user_activity['activity'] = "add_entry";
-        }
-        if (my_strpos($user['location'], "misc.php?action=own_wikientries") !== false) {
-            $user_activity['activity'] = "own_wikientries";
-        }
-    }
-        // Wikieinträge
-        $get_sidename = explode(".php?", $user['location']);
-
-        $split_sn = explode("=", $get_sidename[1]);
-
-
-        if ($split_sn[0] == "wikientry") {
-            $get_link = "wikientry={$split_sn[1]}";
-            $user_activity['activity'] = $get_link;
-        }
-
-        $get_entry = explode("&", $split_sn[1]);
-        if ($get_entry[0] == "edit_entry") {
-            $user_activity['activity'] = $get_entry[0];
-        }
-
+    global $user;
+    $location = (string)($user['location'] ?? '');
+    $url = parse_url($location);
+    if (!is_array($url) || basename($url['path'] ?? '') !== 'misc.php') {
         return $user_activity;
-
+    }
+    parse_str($url['query'] ?? '', $parameters);
+    $action = $parameters['action'] ?? '';
+    if (in_array($action, array('forenwiki', 'add_entry', 'own_wikientries', 'edit_entry'), true)) {
+        $user_activity['activity'] = $action;
+    } elseif (isset($parameters['wikientry']) && is_string($parameters['wikientry'])) {
+        $user_activity['activity'] = 'wikientry=' . $parameters['wikientry'];
+    }
+    return $user_activity;
 }
 
 function forenwiki_location_activity($plugin_array)
 {
-    global $db, $mybb, $lang;
-    $lang->load('forenwiki');
-    if ($plugin_array['user_activity']['activity'] == "forenwiki") {
-        $plugin_array['location_name'] = $lang->forenwiki_wiw;
+    global $db, $lang;
+    $activity = $plugin_array['user_activity']['activity'] ?? '';
+    $labels = array(
+        'forenwiki' => 'forenwiki_wiw',
+        'add_entry' => 'forenwiki_wiw_addentry',
+        'own_wikientries' => 'forenwiki_wiw_ownentry',
+        'edit_entry' => 'forenwiki_wiki_edit'
+    );
+    if (isset($labels[$activity])) {
+        $lang->load('forenwiki');
+        $plugin_array['location_name'] = $lang->{$labels[$activity]};
+    } elseif (strpos($activity, 'wikientry=') === 0) {
+        $lang->load('forenwiki');
+        $entry = substr($activity, strlen('wikientry='));
+        $escaped = $db->escape_string($entry);
+        $title = $db->fetch_field($db->simple_select('wiki_entries', 'linktitle', "link = '{$escaped}' AND accepted = 1"), 'linktitle');
+        if ($title) {
+            $plugin_array['location_name'] = $lang->sprintf($lang->forenwiki_wiki_entry, rawurlencode($entry), htmlspecialchars_uni($title));
+        }
     }
-    if ($plugin_array['user_activity']['activity'] == "add_entry") {
-        $plugin_array['location_name'] = $lang->forenwiki_wiw_addentry;
-    }
-    if ($plugin_array['user_activity']['activity'] == "own_wikientries") {
-        $plugin_array['location_name'] = $lang->forenwiki_wiw_ownentry;
-    }
-    if ($plugin_array['user_activity']['activity'] == "edit_entry") {
-        $plugin_array['location_name'] = $lang->forenwiki_wiki_edit;
-    }
-
-    $split_sidename = explode("=", $plugin_array['user_activity']['activity']);
-    $sidename = $split_sidename[0];
-    $entry = $split_sidename[1];
-    if ($sidename == "wikientry") {
-        $linktitle = $db->fetch_field($db->simple_select("wiki_entries", "linktitle", "link = '{$entry}'"), "linktitle");
-        $lang->forenwiki_wiki_entry = $lang->sprintf($lang->forenwiki_wiki_entry, $entry, $linktitle);
-        $plugin_array['location_name'] = $lang->forenwiki_wiki_entry;
-    }
-
     return $plugin_array;
 }
